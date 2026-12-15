@@ -1,0 +1,10 @@
+{
+  "name": "anlangen-lqa",
+  "version": "0.1.0",
+  "contract": 1,
+  "description": "面向外贸的本地化外文文档引擎：抓取客户文档与信源网站 → 解析 → 翻译 → LQA → 推送到 anlangen 文档库",
+  "handles": ["txt", "md", "html", "csv", "json", "srt", "vtt", "docx", "pptx", "xlsx", "pdf?"],
+  "endpoint": "http://127.0.0.1:8771",
+  "auth": "X-Anlangen-Admin",
+  "api": "POST {endpoint}/api/library/ingest"
+}

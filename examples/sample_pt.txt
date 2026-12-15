@@ -1,0 +1,5 @@
+Portaria 384/2020 do INMETRO — procedimentos para avaliação da conformidade.
+
+O registro na ANVISA tem prazo de 90 dias e exige {documento} e %s em anexo.
+
+A taxa é de R$ 1.250,00 por modelo, conforme o artigo 12 da norma.
