@@ -27,6 +27,8 @@ def _clean_tags(tags: Sequence[str]) -> List[str]:
 def build_docs(docs: Sequence[Doc], *, target_lang: str = "",
                translator: Optional[Translator] = None,
                glossary: Sequence[Tuple[str, str]] = (),
+               forbidden: Sequence[Tuple[str, str]] = (),
+               ambiguous: Sequence[Tuple[str, str]] = (),
                level: str = "", tags: Sequence[str] = ()) -> Tuple[List[dict], Dict]:
     """返回 (待推送 docs, 统计与质检明细)。"""
     out: List[dict] = []
@@ -70,7 +72,8 @@ def build_docs(docs: Sequence[Doc], *, target_lang: str = "",
             continue
 
         findings: List[Finding] = check_doc(d.text, tgt_text, src_lang=src_lang,
-                                            tgt_lang=tgt, glossary=glossary)
+                                            tgt_lang=tgt, glossary=glossary,
+                                            forbidden=forbidden, ambiguous=ambiguous)
         cnt = summarize(findings)
         stats["translated"] += 1
         stats["lqa_error"] += cnt.get("error", 0)
@@ -81,10 +84,9 @@ def build_docs(docs: Sequence[Doc], *, target_lang: str = "",
                        "findings": [f.as_dict() for f in findings]})
 
         # LQA 不塞正文：原文那条打标签，译文另起一条（契约建议）
-        if base_tags:
-            orig["tags"] = base_tags
-        if findings:
-            orig["tags"] = _clean_tags(list(orig.get("tags", [])) + ["LQA:%d" % len(findings)])
+        # 「已本地化」是幂等标记：主站文档库再被拉取时凭它跳过，不会反复翻
+        orig["tags"] = _clean_tags(base_tags + ["已本地化"]
+                                   + (["LQA:%d" % len(findings)] if findings else []))
         out.append(orig)
 
         tgt_doc = {"title": "[译文 %s] %s" % (tgt, orig["title"]),

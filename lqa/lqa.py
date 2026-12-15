@@ -90,7 +90,9 @@ def _has_cjk(s: str) -> bool:
 
 def check_pair(src: str, tgt: str, *, seg: int = 0,
                src_lang: str = "", tgt_lang: str = "",
-               glossary: Sequence[Tuple[str, str]] = ()) -> List[Finding]:
+               glossary: Sequence[Tuple[str, str]] = (),
+               forbidden: Sequence[Tuple[str, str]] = (),
+               ambiguous: Sequence[Tuple[str, str]] = ()) -> List[Finding]:
     """对一对（原文段, 译文段）跑全部规则。空译文直接报漏译。"""
     fs: List[Finding] = []
     s = (src or "").strip()
@@ -130,6 +132,16 @@ def check_pair(src: str, tgt: str, *, seg: int = 0,
         if a in s and b not in t:
             fs.append(Finding(seg, "glossary", "warn",
                               "术语「%s」应译为「%s」" % (a, b), s, t))
+    # 3b) 禁用译法（客户已否掉的版本）
+    for a, bad in forbidden:
+        if a in s and bad in t:
+            fs.append(Finding(seg, "term_forbidden", "error",
+                              "术语「%s」用了禁用译法「%s」" % (a, bad), s, t))
+    # 3c) 有歧义的术语：提醒人工确认，不判错
+    for a, note in ambiguous:
+        if a in s:
+            fs.append(Finding(seg, "term_ambiguous", "info",
+                              "术语「%s」有歧义：%s" % (a, note), s, t))
 
     # 4) 未翻译 / 源文照抄
     if _has_cjk(t) and not _has_cjk(s):
@@ -171,7 +183,9 @@ def check_pair(src: str, tgt: str, *, seg: int = 0,
 
 
 def check_doc(src_text: str, tgt_text: str, *, src_lang: str = "",
-              tgt_lang: str = "", glossary: Sequence[Tuple[str, str]] = ()) -> List[Finding]:
+              tgt_lang: str = "", glossary: Sequence[Tuple[str, str]] = (),
+              forbidden: Sequence[Tuple[str, str]] = (),
+              ambiguous: Sequence[Tuple[str, str]] = ()) -> List[Finding]:
     """整篇检查。段数对不上会单独报 misalign，但仍按 min(n) 逐段比对。"""
     ss = split_segments(src_text)
     ts = split_segments(tgt_text)
@@ -181,7 +195,8 @@ def check_doc(src_text: str, tgt_text: str, *, src_lang: str = "",
                            "段落数不一致：原文 %d 段，译文 %d 段" % (len(ss), len(ts))))
     for i in range(min(len(ss), len(ts))):
         out.extend(check_pair(ss[i], ts[i], seg=i, src_lang=src_lang,
-                              tgt_lang=tgt_lang, glossary=glossary))
+                              tgt_lang=tgt_lang, glossary=glossary,
+                              forbidden=forbidden, ambiguous=ambiguous))
     return out
 
 
