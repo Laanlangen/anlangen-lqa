@@ -21,9 +21,12 @@ from html.parser import HTMLParser
 from typing import List, Optional, Tuple
 
 from . import config
+from . import layout
+from . import ocr as ocr_mod
 
 _NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _NS_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+IMAGES = ocr_mod.IMAGE_EXTS
 
 
 @dataclass
@@ -68,11 +71,33 @@ class _HTMLText(HTMLParser):
         self._title = False
         self.title = ""
         self.parts: List[str] = []
+        # 表格状态：<table> 内收集行/单元格，</table> 时输出 Markdown 表格
+        self._table = 0
+        self._rows: List[List[str]] = []
+        self._row: Optional[List[str]] = None
+        self._cell: Optional[List[str]] = None
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self._skip += 1
-        elif tag == "title":
+            return
+        if self._table:
+            if tag == "tr":
+                self._row = []
+            elif tag in ("td", "th"):
+                if self._row is None:
+                    self._row = []
+                self._cell = []
+            elif tag in ("br", "p", "div") and self._cell is not None:
+                self._cell.append(" ")
+            return
+        if tag == "table":
+            self._table = 1
+            self._rows = []
+            self._row = None
+            self._cell = None
+            return
+        if tag == "title":
             self._title = True
         elif tag in self.BREAK:
             self.parts.append("\n")
@@ -80,13 +105,36 @@ class _HTMLText(HTMLParser):
     def handle_endtag(self, tag):
         if tag in self.SKIP and self._skip:
             self._skip -= 1
-        elif tag == "title":
+            return
+        if self._table:
+            if tag in ("td", "th") and self._row is not None:
+                txt = " ".join("".join(self._cell or []).split())
+                self._row.append(txt)
+                self._cell = None
+            elif tag == "tr":
+                if self._row and any(c.strip() for c in self._row):
+                    self._rows.append(self._row)
+                self._row = None
+            elif tag == "table":
+                self._table = 0
+                if self._rows:
+                    from . import layout as _layout
+                    md = _layout.grid_to_markdown(self._rows)
+                    if md:
+                        self.parts.append("\n" + md + "\n")
+                self._rows = []
+            return
+        if tag == "title":
             self._title = False
         elif tag in self.BREAK:
             self.parts.append("\n")
 
     def handle_data(self, data):
         if self._skip:
+            return
+        if self._table:
+            if self._cell is not None:
+                self._cell.append(data)
             return
         if self._title:
             self.title += data.strip()
@@ -109,15 +157,8 @@ def html_to_text(raw: str) -> Tuple[str, str]:
 # Office（zip + xml，标准库直读）
 # --------------------------------------------------------------------------- #
 def _docx_text(data: bytes) -> str:
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        xml = z.read("word/document.xml")
-    root = ET.fromstring(xml)
-    out = []
-    for p in root.iter(_NS_W + "p"):
-        s = "".join(t.text or "" for t in p.iter(_NS_W + "t"))
-        if s.strip():
-            out.append(s.strip())
-    return "\n".join(out)
+    """段落与表格按原顺序输出；表格转 Markdown（见 layout.docx_to_text）。"""
+    return layout.docx_to_text(data)
 
 
 def _pptx_text(data: bytes) -> str:
@@ -203,22 +244,29 @@ def _subtitle_text(raw: str) -> str:
 # PDF（可选依赖）
 # --------------------------------------------------------------------------- #
 def _pdf_text(data: bytes) -> Optional[str]:
+    pages: Optional[List[str]] = None
     try:
         import pdfplumber  # type: ignore
         with pdfplumber.open(io.BytesIO(data)) as pdf:
-            return "\n\n".join((pg.extract_text() or "") for pg in pdf.pages).strip()
+            pages = [(pg.extract_text() or "") for pg in pdf.pages]
     except ImportError:
-        pass
+        pages = None
     except Exception:
         return None
-    try:
-        from pypdf import PdfReader  # type: ignore
-        r = PdfReader(io.BytesIO(data))
-        return "\n\n".join((pg.extract_text() or "") for pg in r.pages).strip()
-    except ImportError:
+    if pages is None:
+        try:
+            from pypdf import PdfReader  # type: ignore
+            r = PdfReader(io.BytesIO(data))
+            pages = [(pg.extract_text() or "") for pg in r.pages]
+        except ImportError:
+            return None
+        except Exception:
+            return None
+    if not pages:
         return None
-    except Exception:
-        return None
+    # 版式还原：跨页重复的页眉/页脚（公司名、文件号、页码）先剥掉
+    cleaned, _removed = layout.strip_headers_footers(pages)
+    return "\n\n".join(cleaned).strip()
 
 
 # --------------------------------------------------------------------------- #
@@ -230,8 +278,20 @@ def extract_bytes(name: str, data: bytes) -> Tuple[Optional[Doc], str]:
     title = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     title = title[: -(len(ext) + 1)] if ext and title.lower().endswith("." + ext) else title
     text = ""
-    if ext == "pdf":
+    if ext in IMAGES:
+        r = ocr_mod.ocr_image(data)
+        if not r.get("ok"):
+            return None, "图片 OCR 未成功：%s" % r.get("reason", "")
+        text = r.get("text", "")
+    elif ext == "pdf":
         text = _pdf_text(data) or ""
+        if len(text.strip()) < 20:
+            r = ocr_mod.ocr_pdf(data)
+            if r.get("ok") and r.get("text", "").strip():
+                text = r["text"]
+            elif not text.strip():
+                return None, ("PDF 无可提取文字层，OCR 也未完成：%s（或需要可选包 "
+                              "pdfplumber / pypdf）" % r.get("reason", ""))
         if not text:
             return None, "PDF 需要可选包 pdfplumber 或 pypdf（未安装或扫描件无文字层）"
     else:

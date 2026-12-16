@@ -108,10 +108,35 @@ def build(kind: str = "", model: str = "", base: str = "", key: str = "") -> Opt
 
 
 def translate_text(tr: Translator, text: str, src: str, tgt: str,
-                   glossary: Sequence = ()) -> str:
-    """逐段翻译后拼回，段数一致（空段丢弃，与 lqa.split_segments 同规则）。"""
+                   glossary: Sequence = (), tm=None, client: str = "",
+                   stats: Optional[dict] = None) -> str:
+    """逐段翻译后拼回，段数一致（空段丢弃，与 lqa.split_segments 同规则）。
+
+    传入 tm（TranslationMemory）时：先查记忆——精确命中直接用，近乎相同的段落模糊命中；
+    命中就不再调模型。没命中才翻译，译完写回记忆。
+    stats 可选，累计 {"tm_exact","tm_fuzzy","tm_miss","translated"}。
+    """
     segs = split_segments(text)
     out: List[str] = []
+    gfp = ""
+    if tm is not None:
+        from .tm import glossary_fingerprint
+        gfp = glossary_fingerprint(glossary)
     for s in segs:
-        out.append((tr.translate(s, src, tgt, glossary) or "").strip())
+        got = None
+        if tm is not None:
+            got = tm.lookup(s, src, tgt, client, gfp)
+        if got is not None and got.get("target"):
+            out.append(got["target"].strip())
+            if stats is not None:
+                k = "tm_exact" if got.get("kind") == "exact" else "tm_fuzzy"
+                stats[k] = stats.get(k, 0) + 1
+            continue
+        if stats is not None:
+            stats["tm_miss" if tm is not None else "translated"] = \
+                stats.get("tm_miss" if tm is not None else "translated", 0) + 1
+        t = (tr.translate(s, src, tgt, glossary) or "").strip()
+        out.append(t)
+        if tm is not None and t:
+            tm.store(s, t, src, tgt, client, gfp)
     return "\n\n".join(x for x in out if x)

@@ -39,6 +39,12 @@ python -m lqa ingest --from-library --limit 20 --target-lang zh --translator oll
 # 3. 客户直投文件（不经过主站解析）
 python -m lqa ingest ./客户文件 --tags 客户:ACME,巴西 --target-lang zh
 
+# 3b. 带翻译记忆：相同/相近段落不重译（只重译改动段）
+python -m lqa ingest ./客户文件 --target-lang zh --translator ollama \
+  --tm tm.json --tm-client ACME --glossary terms.json
+python -m lqa tm stats --file tm.json
+python -m lqa tm list --file tm.json --client ACME
+
 # 4. 只对一对原/译文做 LQA
 python -m lqa check 原文.pdf 译文.docx --glossary terms.json --term-group 医疗器械
 ```
@@ -64,7 +70,10 @@ LQA 读术语库时：无客户归属的通用条目对所有客户生效；带 
 | 能力 | 现状 |
 |---|---|
 | 拉取 | `--from-library` 从主站文档库取原文（`full=1`），已本地化的自动跳过（`--force` 可覆盖） |
-| 直投解析 | txt/md/html/csv/json/srt/vtt/docx/pptx/xlsx 内置零依赖；PDF 走可选包；扫描件 OCR 未做 |
+| 直投解析 | txt/md/html/csv/json/srt/vtt/docx/pptx/xlsx 内置零依赖；PDF 走可选包；图片与无文字层 PDF 走可选 OCR（见下） |
+| 版式还原 | docx 段落与表格按原顺序输出、表格转 GFM Markdown；HTML `<table>` 转 Markdown；多页 PDF 自动剥离跨页重复的页眉/页脚（公司名、文件号、页码）；纯文本等宽制表符块转 Markdown 表格 |
+| 扫描件 OCR | 图片（png/jpg/bmp/tif/webp）与无文字层 PDF：RapidOCR（`pip install rapidocr_onnxruntime`）或 Tesseract CLI（PATH 或 `LQA_TESSERACT`）；PDF 光栅化需 `pypdfium2` + Pillow；**没装后端就如实说，不编正文** |
+| 翻译记忆 | `--tm tm.json` 开启：精确命中直接用，相近段落（≥ 阈值默认 0.80）模糊命中；**数字/占位符不一致不复用**；按客户 + 术语表指纹隔离，术语表一改旧译文自动失效；`lqa tm stats/list` 可查 |
 | 语言识别 | CJK / 拉丁停用词启发式（zh/ja/ko/en/pt/es/fr/de/it），够用即可 |
 | 翻译 | 本地 `ollama` 优先；`openai` 兼容接口 BYOK；不配置就不翻译，**不会拿原文冒充译文** |
 | LQA | 占位符、数字/单位、术语一致性、禁用译法、歧义词提醒、漏译/照抄、长度比、半角标点、段落错位 |
@@ -83,11 +92,16 @@ LQA 读术语库时：无客户归属的通用条目对所有客户生效；带 
 python -m unittest discover -s tests -v
 ```
 
+## 版本记录
+
+- 2026-12-17：扫描件 OCR（RapidOCR / Tesseract，图片 + 无文字层 PDF）、版式还原（docx/HTML 表格转 Markdown、PDF 页眉页脚剥离）、翻译记忆（`lqa/tm.py`，只重译改动段，数字与占位符不一致不复用）。
+- 2026-12-16：对齐分工，从主站文档库拉取待本地化文档；术语库按客户 / 行业分组。
+
 ## 路线图
 
-- [ ] 扫描件 OCR 与版式还原（表格、页眉页脚剥离）
-- [ ] 翻译缓存与翻译记忆（只重译改动段）
-- [ ] 术语库从客户历史译文自动抽取
+- [x] 扫描件 OCR 与版式还原（表格、页眉页脚剥离）
+- [x] 翻译缓存与翻译记忆（只重译改动段）
+- [ ] 术语库从客户历史译文自动抽取（可从 `tm.json` 抽取候选）
 - [ ] 大湾区产业带词库预制（佛山家具 / 中山灯饰 / 东莞电子 / 广州美妆）
 - [ ] LQA Web 面板（与主站 `/owner` 联动）
 - [ ] LibreOffice 预处理老格式 Office

@@ -19,7 +19,8 @@ TIMEOUT = 20.0
 UA = "anlangen-lqa/0.1 (+https://github.com/Laanlangen/anlangen-lqa)"
 
 SUPPORTED = ("txt", "md", "markdown", "html", "htm", "csv", "json", "srt", "vtt",
-             "docx", "pptx", "xlsx")
+             "docx", "pptx", "xlsx", "pdf",
+             "png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp")
 
 OLLAMA_BASE = os.environ.get("LQA_OLLAMA_BASE", "http://127.0.0.1:11434").rstrip("/")
 LLM_KEY = os.environ.get("LQA_LLM_KEY", "")

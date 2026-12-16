@@ -30,6 +30,7 @@ from .lqa import check_doc, load_glossary, summarize
 from .pipeline import build_docs
 from .push import PushError, push
 from .terms import Termbase
+from .tm import TranslationMemory
 
 
 def _csv(s: str) -> list:
@@ -72,9 +73,16 @@ def cmd_ingest(args) -> int:
     glossary, forbidden, ambiguous = _load_terms(
         args.glossary, args.term_group, args.term_client, args.term_industry)
     translator = tr.build(args.translator, model=args.model)
+    tm = None
+    if getattr(args, "tm", ""):
+        tm = TranslationMemory(args.tm, fuzzy=not getattr(args, "no_tm_fuzzy", False),
+                               threshold=getattr(args, "tm_threshold", 0.80))
     out, meta = build_docs(docs, target_lang=args.target_lang, translator=translator,
                            glossary=glossary, forbidden=forbidden, ambiguous=ambiguous,
-                           level=args.level, tags=_csv(args.tags))
+                           level=args.level, tags=_csv(args.tags),
+                           tm=tm, tm_client=getattr(args, "tm_client", "") or "")
+    if tm is not None:
+        tm.save()
     for d in out:
         if args.source and not d.get("source"):
             d["source"] = args.source
@@ -85,6 +93,8 @@ def cmd_ingest(args) -> int:
         "parsed": len(docs), "skipped_files": skipped,
         "cache": meta["stats"], "docs": len(out),
     }
+    if tm is not None:
+        result["tm"] = tm.stats()
     if args.dry_run or not out:
         result["dry_run"] = True
         result["preview"] = [{"title": d.get("title"), "lang": d.get("lang"),
@@ -169,6 +179,21 @@ def cmd_terms(args) -> int:
     return 2
 
 
+def cmd_tm(args) -> int:
+    tm = TranslationMemory(args.file)
+    if args.tm_cmd == "stats":
+        _print(tm.stats())
+        return 0
+    if args.tm_cmd == "list":
+        _print({"file": os.path.abspath(args.file), "total": len(tm.entries),
+                "shown": len(tm.list(client=args.client if args.client != "" else None,
+                                    limit=args.limit)),
+                "entries": tm.list(client=args.client if args.client != "" else None,
+                                   limit=args.limit)})
+        return 0
+    return 2
+
+
 def _add_term_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--glossary", default="", help="术语库文件（JSON 或 CSV）")
     p.add_argument("--term-group", default="", help="只取该分组（如 医疗器械）")
@@ -199,6 +224,10 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--batch", type=int, default=config.BATCH)
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--report", default="", help="把质检明细写成 JSON")
+    a.add_argument("--tm", default="", help="翻译记忆 JSON 文件路径（启用后相同段落不再重译）")
+    a.add_argument("--tm-client", default="", help="按客户隔离翻译记忆（同术语库的客户名）")
+    a.add_argument("--tm-threshold", type=float, default=0.80, help="模糊匹配相似度阈值（0.5-1.0）")
+    a.add_argument("--no-tm-fuzzy", action="store_true", help="只接受精确命中，不用模糊匹配")
     _add_term_args(a)
     a.set_defaults(fn=cmd_ingest)
 
@@ -232,6 +261,17 @@ def build_parser() -> argparse.ArgumentParser:
     ti.add_argument("--industry", default="")
     ti.add_argument("--source", default="")
     ti.set_defaults(fn=cmd_terms)
+
+    m = sub.add_parser("tm", help="翻译记忆：查看条目与命中统计")
+    ms = m.add_subparsers(dest="tm_cmd", required=True)
+    mstat = ms.add_parser("stats")
+    mstat.add_argument("--file", required=True)
+    mstat.set_defaults(fn=cmd_tm)
+    mlist = ms.add_parser("list")
+    mlist.add_argument("--file", required=True)
+    mlist.add_argument("--client", default="")
+    mlist.add_argument("--limit", type=int, default=50)
+    mlist.set_defaults(fn=cmd_tm)
     return p
 
 

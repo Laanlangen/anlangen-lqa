@@ -29,10 +29,15 @@ def build_docs(docs: Sequence[Doc], *, target_lang: str = "",
                glossary: Sequence[Tuple[str, str]] = (),
                forbidden: Sequence[Tuple[str, str]] = (),
                ambiguous: Sequence[Tuple[str, str]] = (),
-               level: str = "", tags: Sequence[str] = ()) -> Tuple[List[dict], Dict]:
-    """返回 (待推送 docs, 统计与质检明细)。"""
+               level: str = "", tags: Sequence[str] = (),
+               tm=None, tm_client: str = "") -> Tuple[List[dict], Dict]:
+    """返回 (待推送 docs, 统计与质检明细)。
+
+    tm: TranslationMemory（可选）。传入后没改动的段落直接复用译文，不调模型。
+    """
     out: List[dict] = []
     detail: List[dict] = []
+    tm_stats = {"tm_exact": 0, "tm_fuzzy": 0, "tm_miss": 0}
     stats = {"docs_in": len(docs), "translated": 0, "lqa_error": 0,
              "lqa_warn": 0, "lqa_info": 0, "skipped": 0}
     tgt = (target_lang or "").strip().lower()
@@ -61,7 +66,8 @@ def build_docs(docs: Sequence[Doc], *, target_lang: str = "",
 
         # 译文
         try:
-            tgt_text = translate_text(translator, d.text, src_lang, tgt, glossary)
+            tgt_text = translate_text(translator, d.text, src_lang, tgt, glossary,
+                                      tm=tm, client=tm_client, stats=tm_stats)
         except Exception as e:  # noqa: BLE001
             stats["skipped"] += 1
             detail.append({"title": d.title, "path": d.path,
@@ -103,4 +109,5 @@ def build_docs(docs: Sequence[Doc], *, target_lang: str = "",
             tgt_doc["tags"] = tgt_tags
         out.append(tgt_doc)
     stats["docs_out"] = len(out)
+    stats["tm"] = tm_stats
     return out, {"stats": stats, "detail": detail}
