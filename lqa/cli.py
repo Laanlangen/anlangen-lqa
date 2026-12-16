@@ -95,6 +95,7 @@ def cmd_ingest(args) -> int:
     }
     if tm is not None:
         result["tm"] = tm.stats()
+        result["tm_run"] = meta["stats"].get("tm", {})
     if args.dry_run or not out:
         result["dry_run"] = True
         result["preview"] = [{"title": d.get("title"), "lang": d.get("lang"),
