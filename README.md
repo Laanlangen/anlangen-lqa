@@ -1,5 +1,38 @@
 # anlangen-lqa
 
+## English Summary
+
+**anlangen-lqa** is a localization QA and translation-memory engine for cross-border trade documents (PDF / DOCX / PPTX / XLSX / HTML / plain text / scanned images), usable as a CLI, a Python package, or through the merged `/lqa` page in [anlangen](https://github.com/Laanlangen/anlangen).
+
+**Real local run (actual UI, not mockups; all sample data is fictional; UI is Chinese):**
+
+![Localization QA: 3 segments checked, 2 errors and 1 warning](docs/demo_lqa.png)
+
+*3-segment EN→ZH sample → 2 errors + 1 warning (terminology consistency, forbidden term, number mismatch); per-client termbase matched 1 term.*
+
+**What it does**
+- **9 QA rule families with segment-level localization:** numbers / units, placeholders, terminology consistency, forbidden renderings, ambiguous terms, omission/copy-paste, length ratio anomaly, half-width punctuation and segment misalignment. Every finding reports the segment, rule, source and target — not a vague "QA failed".
+- **Termbases isolated per client / industry:** one term may have different approved and forbidden renderings per client; entries carry group, client, source, note and ambiguity flag.
+- **Translation memory (TM):** exact + fuzzy matching (default threshold 0.80), isolated by client + glossary fingerprint; old translations are refused when numbers or placeholders differ. Measured on a 3-segment document with 1 segment edited: only 1 segment was retranslated on the second pass (model calls 3 → 1).
+- **Layout reconstruction:** DOCX / HTML tables rendered as GFM Markdown, PDF headers and footers repeated across pages stripped, monospaced tabular blocks converted to Markdown tables.
+- **Scanned-document OCR:** images and textless PDFs via RapidOCR or Tesseract CLI (falls back honestly if no backend is installed; never invents text).
+- **Translation backends:** local Ollama first, or OpenAI-compatible API with BYOK; without a configured backend it does not pretend to translate.
+
+**Quick start**
+```bash
+git clone https://github.com/Laanlangen/anlangen-lqa.git
+cd anlangen-lqa
+python -m unittest discover -s tests -v
+python -m lqa check 原文.pdf 译文.docx --glossary terms.json --term-group 医疗器械
+# end-to-end ingest with translation memory (Ollama example)
+python -m lqa ingest ./客户文件 --target-lang zh --translator ollama --tm tm.json --tm-client ACME --glossary terms.json
+```
+
+Chinese documentation continues below. License: Apache-2.0 (see `LICENSE`).
+
+---
+
+
 **面向外贸的本地化文档引擎**：语言识别 → 翻译 → 术语库 → LQA 质检，结果推回 [anlangen](https://github.com/Laanlangen/anlangen) 文档库。
 
 ## 两个仓库的分工（这条线要清楚）
