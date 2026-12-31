@@ -68,10 +68,34 @@ def load_glossary(path: str) -> List[Tuple[str, str]]:
     return terms
 
 
+def canon_number(tok: str) -> str:
+    """把不同语种写法的数字规范成同一形式，避免跨语种误报。
+
+    德语/葡语用逗号做小数点（2,5），英语/中文用点（2.5）；千位分隔符相反。
+    旧实现只删逗号，会把德语 2,5 变成 25，与中文 2.5 判为不一致——
+    这是跨语种质检的硬伤，所以在这里统一规范化。
+    """
+    pct = tok.endswith("%")
+    body = tok[:-1] if pct else tok
+    if "." in body and "," in body:
+        # 混用时，最后出现的分隔符是小数点
+        body = body.replace(",", "") if body.rfind(".") > body.rfind(",") else body.replace(".", "")
+    if "." in body or "," in body:
+        parts = re.split(r"[.,]", body)
+        # 除首段外全是 3 位 → 千位分隔；否则最后一段是小数
+        if len(parts) > 1 and all(len(p) == 3 for p in parts[1:]) and 1 <= len(parts[0]) <= 3:
+            body = "".join(parts)
+        else:
+            body = parts[0] + "." + "".join(parts[1:])
+    if "." in body:
+        body = body.rstrip("0").rstrip(".") or "0"
+    return body + ("%" if pct else "")
+
+
 def _nums(s: str) -> Dict[str, int]:
     out: Dict[str, int] = {}
     for m in _NUM.finditer(s):
-        tok = m.group(0).replace(",", "")
+        tok = canon_number(m.group(0))
         out[tok] = out.get(tok, 0) + 1
     return out
 

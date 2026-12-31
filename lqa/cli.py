@@ -11,7 +11,11 @@
   # 3) 用现有术语库/术语分组质检
   python -m lqa check 原文.pdf 译文.docx --glossary terms.json --term-client ACME
 
-  # 4) 术语库管理
+  # 4) 字幕级质检（保留时间轴）
+  python -m lqa subtitle 原文字幕.srt 译文字幕.srt --text
+  python -m lqa subtitle 德语.srt 中文.srt --src-lang de --tgt-lang zh --max-width 42
+
+  # 5) 术语库管理
   python -m lqa terms import examples/glossary.csv --file terms.json --group 医疗器械 --client ACME
   python -m lqa terms list --file terms.json
 """
@@ -27,6 +31,7 @@ from . import extract as ex
 from . import pull as pull_mod
 from . import translate as tr
 from .lqa import check_doc, load_glossary, summarize
+from . import subtitle as sub_mod
 from .pipeline import build_docs
 from .push import PushError, push
 from .terms import Termbase
@@ -149,6 +154,54 @@ def cmd_check(args) -> int:
     return 0 if not out["summary"].get("error") else 1
 
 
+def cmd_subtitle(args) -> int:
+    """字幕级质检：保留时间轴，跑时间码规范 + 双语逐条对齐。"""
+    try:
+        with open(args.src, "r", encoding="utf-8-sig") as f:
+            src_raw = f.read()
+    except OSError as e:
+        print("原文字幕读取失败：%s" % e, file=sys.stderr)
+        return 2
+    tgt_raw = ""
+    if args.tgt:
+        try:
+            with open(args.tgt, "r", encoding="utf-8-sig") as f:
+                tgt_raw = f.read()
+        except OSError as e:
+            print("译文字幕读取失败：%s" % e, file=sys.stderr)
+            return 2
+    glossary, forbidden, ambiguous = _load_terms(
+        args.glossary, args.term_group, args.term_client, args.term_industry)
+    limits = {}
+    for key in ("max_lines", "max_width", "min_duration_ms", "max_duration_ms",
+                "min_gap_ms", "max_timecode_drift_ms", "frame_ms"):
+        v = getattr(args, key, None)
+        if v is not None:
+            limits[key] = v
+    if args.max_cps is not None:
+        limits["max_cps_latin"] = args.max_cps
+    if args.max_cps_cjk is not None:
+        limits["max_cps_cjk"] = args.max_cps_cjk
+
+    out = sub_mod.check_subtitles(
+        src_raw, tgt_raw,
+        src_fmt=args.src_format, tgt_fmt=args.tgt_format,
+        limits=limits or None,
+        src_lang=args.src_lang, tgt_lang=args.tgt_lang,
+        glossary=glossary, forbidden=forbidden, ambiguous=ambiguous)
+    out["src"] = args.src
+    out["tgt"] = args.tgt
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=2)
+        out["report"] = os.path.abspath(args.report)
+    if args.text:
+        print(sub_mod.report_text(out))
+    else:
+        _print(out)
+    return 0 if not out["summary"].get("error") else 1
+
+
 def cmd_extract(args) -> int:
     docs, skipped = ex.collect(args.paths)
     _print({"docs": [{"title": d.title, "path": d.path, "chars": len(d.text),
@@ -240,6 +293,27 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--report", default="")
     _add_term_args(c)
     c.set_defaults(fn=cmd_check)
+
+    sc = sub.add_parser("subtitle", help="字幕级质检：时间轴规范 + 双语逐条对齐")
+    sc.add_argument("src", help="原文字幕（SRT / WebVTT）")
+    sc.add_argument("tgt", nargs="?", default="", help="译文字幕；省略则只做单文件时间轴检查")
+    sc.add_argument("--src-format", default="auto", choices=["auto", "srt", "vtt"])
+    sc.add_argument("--tgt-format", default="auto", choices=["auto", "srt", "vtt"])
+    sc.add_argument("--src-lang", default="")
+    sc.add_argument("--tgt-lang", default="")
+    sc.add_argument("--max-lines", type=int)
+    sc.add_argument("--max-width", type=int)
+    sc.add_argument("--min-duration-ms", type=int)
+    sc.add_argument("--max-duration-ms", type=int)
+    sc.add_argument("--min-gap-ms", type=int)
+    sc.add_argument("--max-timecode-drift-ms", type=int)
+    sc.add_argument("--frame-ms", type=int)
+    sc.add_argument("--max-cps", type=float)
+    sc.add_argument("--max-cps-cjk", type=float)
+    sc.add_argument("--report", default="")
+    sc.add_argument("--text", action="store_true", help="输出可读文本报告而非 JSON")
+    _add_term_args(sc)
+    sc.set_defaults(fn=cmd_subtitle)
 
     e = sub.add_parser("extract", help="只看解析结果，不推送")
     e.add_argument("paths", nargs="+")
